@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
+    env:
+      NDK_VERSION: '20.1.5948944'
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -27,21 +30,41 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Android SDK 29
+      - name: Install Android SDK and legacy NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null
-          "$SDKMANAGER" 'platforms;android-29' 'build-tools;29.0.3' 'platform-tools'
+
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+          "$SDKMANAGER" \
+            'platforms;android-29' \
+            'build-tools;29.0.3' \
+            'platform-tools' \
+            "ndk;$NDK_VERSION"
+
+      - name: Configure legacy NDK
+        run: |
+          NDK_PATH="$ANDROID_HOME/ndk/$NDK_VERSION"
+
+          test -d "$NDK_PATH/toolchains"
+
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+
+          printf 'sdk.dir=%s\nndk.dir=%s\n' \
+            "$ANDROID_HOME" \
+            "$NDK_PATH" > local.properties
+
+          cat local.properties
+          ls -la "$NDK_PATH/toolchains"
 
       - name: Setup Java 8 for Gradle
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '8'
-
-      - name: Configure Android SDK
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Replace deprecated JCenter
         run: |
@@ -50,13 +73,26 @@ jobs:
       - name: Grant Gradle permission
         run: chmod +x gradlew
 
+      - name: Verify build environment
+        run: |
+          java -version
+          ./gradlew --version
+          cat local.properties
+          cat "$ANDROID_NDK_HOME/source.properties"
+          ls -la "$ANDROID_NDK_HOME/toolchains"
+
       - name: Build APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          ./gradlew clean assembleDebug \
+            --no-daemon \
+            --stacktrace
 
       - name: Collect APK
         run: |
           mkdir -p output
-          find app/build/outputs/apk -name '*.apk' -exec cp {} output/ \;
+          find app/build/outputs/apk \
+            -name '*.apk' \
+            -exec cp {} output/ \;
           ls -lh output/
 
       - name: Upload APK
